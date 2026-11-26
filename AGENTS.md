@@ -100,6 +100,8 @@ get sort/filter.
   than overwrite a record changed in the meantime; routing policy fields are
   kept. Relative names get the zone appended (`@` = apex). Alias records can
   be deleted but not edited.
+- EBS volumes live under EC2 (`EC2.Volumes`, `aws-tui ec2 volumes`; the view
+  is still `ebs_volumes.go` to ease upstream merges), as in the AWS console.
 - S3 buckets in a region other than the selected one work: `repo.S3` caches
   each bucket's region (from `ListBuckets`' `BucketRegion`, else the
   `x-amz-bucket-region` header of `HeadBucket`) and sends that bucket's calls

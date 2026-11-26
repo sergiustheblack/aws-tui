@@ -12,7 +12,7 @@ import (
 
 func NewEBSVolumes(repo *repo.EC2, app *Application) *TableView[model.EC2Volume] {
 	return NewTableView(
-		"EBS",
+		"EC2",
 		[]string{"Volumes"},
 		[]string{"NAME", "ID", "TYPE", "SIZE", "IOPS", "THROUGHPUT", "ATTACHMENTS", "ENCRYPTED"},
 		func(ctx context.Context) ([]model.EC2Volume, error) {
@@ -66,7 +66,7 @@ func NewEBSVolumes(repo *repo.EC2, app *Application) *TableView[model.EC2Volume]
 }
 
 func init() {
-	register("EBS.Volumes", func(r Repos, app *Application) Component {
+	register("EC2.Volumes", func(r Repos, app *Application) Component {
 		return NewEBSVolumes(r.EC2, app)
 	})
 }
