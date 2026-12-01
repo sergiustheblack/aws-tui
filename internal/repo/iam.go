@@ -12,12 +12,14 @@ import (
 )
 
 type IAM struct {
-	iamClient *iam.Client
+	iamClient  *iam.Client
+	allowWrite bool
 }
 
-func NewIAM(iamClient *iam.Client) *IAM {
+func NewIAM(iamClient *iam.Client, allowWrite bool) *IAM {
 	return &IAM{
-		iamClient: iamClient,
+		iamClient:  iamClient,
+		allowWrite: allowWrite,
 	}
 }
 

@@ -3,8 +3,10 @@
 Route 53 has one hosted zone (example.com, Z1) whose records are kept in
 memory, so they can be listed, created, edited and deleted. EC2 has two
 instances and two volumes, also in memory, so they can be started, stopped,
-terminated, attached, detached and deleted. Every other request gets a
-DescribeInstancesResponse, so other views get an error or an empty list.
+terminated, attached, detached and deleted. IAM has users alice (console
+access, an access key, an MFA device, policies and a group) and bob (nothing),
+whose console password can be set and who can be deleted. Every other request
+gets a DescribeInstancesResponse, so other views get an error or an empty list.
 Usage: python3 -I hack/fake_aws.py [port]   (default 18555)
 """
 import sys
@@ -99,6 +101,80 @@ def ec2(params):
         return 200, instances_xml()
     return 200, '<%sResponse xmlns="%s"><requestId>1</requestId><return>true</return></%sResponse>' % (action, EC2NS, action)
 
+IAMNS='https://iam.amazonaws.com/doc/2010-05-08/'
+# user name -> its console login profile and what blocks deleting it
+USERS={
+    'alice': {'id':'AIDAALICE','login':{'reset':False},'keys':['AKIAALICE1'],'mfa':['arn:aws:iam::123456789012:mfa/alice'],
+              'inline':['s3-read'],'attached':['arn:aws:iam::aws:policy/ReadOnlyAccess'],'groups':['devs']},
+    'bob': {'id':'AIDABOB','login':None,'keys':[],'mfa':[],'inline':[],'attached':[],'groups':[]},
+}
+
+def iam_error(status, code, msg):
+    return status, '<ErrorResponse xmlns="%s"><Error><Type>Sender</Type><Code>%s</Code><Message>%s</Message></Error><RequestId>1</RequestId></ErrorResponse>' % (IAMNS, code, escape(msg))
+
+def iam(params):
+    """Returns (status, body) for an IAM request."""
+    action = params.get('Action', [''])[0]
+    get = lambda k: params.get(k, [None])[0]
+    def ok(result=''):
+        return 200, '<%sResponse xmlns="%s"><%sResult>%s</%sResult><ResponseMetadata><RequestId>1</RequestId></ResponseMetadata></%sResponse>' % (action, IAMNS, action, result, action, action)
+    members = lambda tag, items: '<%s>%s</%s><IsTruncated>false</IsTruncated>' % (tag, ''.join('<member>%s</member>' % i for i in items), tag)
+    if action == 'ListUsers':
+        return ok(members('Users', ['<UserName>%s</UserName><UserId>%s</UserId><Arn>arn:aws:iam::123456789012:user/%s</Arn><Path>/</Path><CreateDate>2026-01-01T00:00:00Z</CreateDate>' % (n, u['id'], n) for n, u in USERS.items()]))
+    if action == 'ListAccountAliases':
+        return ok(members('AccountAliases', ['fake']))
+    name = get('UserName')
+    if name is not None and name not in USERS:
+        return iam_error(404, 'NoSuchEntity', 'The user with name %s cannot be found.' % name)
+    u = USERS.get(name)
+    if action == 'GetLoginProfile':
+        if u['login'] is None:
+            return iam_error(404, 'NoSuchEntity', 'Login Profile for User %s cannot be found.' % name)
+        return ok('<LoginProfile><UserName>%s</UserName><CreateDate>2026-01-01T00:00:00Z</CreateDate><PasswordResetRequired>%s</PasswordResetRequired></LoginProfile>' % (name, str(u['login']['reset']).lower()))
+    if action == 'CreateLoginProfile':
+        if u['login'] is not None:
+            return iam_error(409, 'EntityAlreadyExists', 'Login Profile for user %s already exists.' % name)
+        u['login'] = {'reset': get('PasswordResetRequired') == 'true'}
+        return ok('<LoginProfile><UserName>%s</UserName><CreateDate>2026-01-01T00:00:00Z</CreateDate></LoginProfile>' % name)
+    if action in ('UpdateLoginProfile', 'DeleteLoginProfile'):
+        if u['login'] is None:
+            return iam_error(404, 'NoSuchEntity', 'Login Profile for User %s cannot be found.' % name)
+        if action == 'DeleteLoginProfile': u['login'] = None
+        elif get('PasswordResetRequired') is not None: u['login']['reset'] = get('PasswordResetRequired') == 'true'
+        return ok()
+    if action == 'ListAccessKeys':
+        return ok(members('AccessKeyMetadata', ['<UserName>%s</UserName><AccessKeyId>%s</AccessKeyId><Status>Active</Status>' % (name, k) for k in u['keys']]))
+    if action == 'ListMFADevices':
+        return ok(members('MFADevices', ['<UserName>%s</UserName><SerialNumber>%s</SerialNumber><EnableDate>2026-01-01T00:00:00Z</EnableDate>' % (name, m) for m in u['mfa']]))
+    if action == 'ListUserPolicies':
+        return ok(members('PolicyNames', u['inline']))
+    if action == 'ListAttachedUserPolicies':
+        return ok(members('AttachedPolicies', ['<PolicyArn>%s</PolicyArn><PolicyName>%s</PolicyName>' % (a, a.split('/')[-1]) for a in u['attached']]))
+    if action == 'ListGroupsForUser':
+        return ok(members('Groups', ['<GroupName>%s</GroupName><GroupId>AGPA%s</GroupId><Arn>arn:aws:iam::123456789012:group/%s</Arn><Path>/</Path><CreateDate>2026-01-01T00:00:00Z</CreateDate>' % (g, g.upper(), g) for g in u['groups']]))
+    if action == 'ListSigningCertificates':
+        return ok(members('Certificates', []))
+    if action == 'ListSSHPublicKeys':
+        return ok(members('SSHPublicKeys', []))
+    if action == 'ListServiceSpecificCredentials':
+        return ok('<ServiceSpecificCredentials></ServiceSpecificCredentials>')
+    removals = {'DeleteAccessKey':('keys','AccessKeyId'), 'DeactivateMFADevice':('mfa','SerialNumber'), 'DeleteUserPolicy':('inline','PolicyName'),
+                'DetachUserPolicy':('attached','PolicyArn'), 'RemoveUserFromGroup':('groups','GroupName')}
+    if action in removals:
+        field, param = removals[action]
+        if get(param) not in u[field]:
+            return iam_error(404, 'NoSuchEntity', '%s %s not found for user %s' % (param, get(param), name))
+        u[field].remove(get(param))
+        return ok()
+    if action == 'DeleteVirtualMFADevice':
+        return ok()
+    if action == 'DeleteUser':
+        if u['login'] is not None or any(u[f] for f in ('keys','mfa','inline','attached','groups')):
+            return iam_error(409, 'DeleteConflict', 'Cannot delete entity, must remove dependent entities first.')
+        del USERS[name]
+        return ok()
+    return iam_error(400, 'InvalidAction', 'fake IAM does not support %s' % action)
+
 NS='https://route53.amazonaws.com/doc/2013-04-01/'
 # (name, type, set identifier) -> {'ttl': int, 'values': [str]}
 RECORDS={
@@ -159,7 +235,11 @@ def route53(method, path, body):
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get('Content-Length',0)))
-        status, out = route53(self.command, self.path.split('?')[0].rstrip('/'), body) or ec2(urllib.parse.parse_qs(body.decode()))
+        params = urllib.parse.parse_qs(body.decode())
+        if params.get('Version') == ['2010-05-08']:
+            status, out = iam(params)
+        else:
+            status, out = route53(self.command, self.path.split('?')[0].rstrip('/'), body) or ec2(params)
         if isinstance(out, str): out = out.encode()
         self.send_response(status); self.send_header('Content-Type','text/xml'); self.send_header('Content-Length',str(len(out))); self.end_headers(); self.wfile.write(out)
     do_GET=do_POST

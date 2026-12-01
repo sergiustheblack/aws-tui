@@ -101,7 +101,7 @@ func buildRepos(cfg aws.Config, allowWrite bool) (Repos, *repo.STS) {
 		ELB:               repo.NewELB(elbClient, httpClient),
 		ElastiCache:       repo.NewElastiCache(ecClient, cwClient),
 		GlobalAccelerator: repo.NewGlobalAccelerator(gaClient),
-		IAM:               repo.NewIAM(iamClient),
+		IAM:               repo.NewIAM(iamClient, allowWrite),
 		KMS:               repo.NewKMS(kmsClient),
 		Lambda:            repo.NewLambda(lambdaClient),
 		MQ:                repo.NewMQ(mqClient),
@@ -236,7 +236,7 @@ func (a *Application) handleKey(event *tcell.EventKey) *tcell.EventKey {
 
 // overlayPages are the pages shown on top of the current component; they get
 // all keys and are dismissed with Escape.
-var overlayPages = map[string]bool{"picker": true, "error": true, "form": true, "confirm": true}
+var overlayPages = map[string]bool{"picker": true, "error": true, "form": true, "confirm": true, "menu": true, "message": true}
 
 func (a *Application) GetRegion() string {
 	return a.region

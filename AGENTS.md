@@ -42,14 +42,16 @@ docker run --rm -v "$PWD":/app -w /app -e GOOS=darwin -e GOARCH=arm64 golang:lat
 `hack/tui.sh` (needs tmux and python3) runs `./aws-tui` in a detached tmux
 session against `hack/fake_aws.py` (a local endpoint: Route 53 has zone
 `example.com` with records kept in memory, so edits can be tried; EC2 has two
-instances and two volumes, also in memory, whose state changes at once) with
-fake credentials, so no real AWS account is touched:
+instances and two volumes, also in memory, whose state changes at once; IAM
+has users `alice`, with console access, keys, MFA, policies and a group, and
+`bob`, with nothing) with fake credentials, so no real AWS account is touched:
 
 ```sh
 hack/tui.sh start                 # extra env can follow, e.g. AWS_PROFILE=p1
 hack/tui.sh start -- --allow-write   # app flags go after --
 hack/tui.sh keys Down Down Down Down Down Down Down Enter Down Down Enter  # EC2 > Instances
 hack/tui.sh keys / d b            # prints the screen after the keys
+hack/tui.sh start -- --allow-write iam users   # open a view directly
 hack/tui.sh stop
 ```
 
@@ -69,6 +71,8 @@ Unit tests can't catch focus/key routing bugs reliably; check those here.
   to reopen the current list view after switching profile/region.
 - `internal/repo/` — AWS API calls; `internal/model/` — model types.
 - `internal/config_picker.go` — popup list picker (region, profile, sort column).
+- `internal/action_menu.go` — `showMenu`, a popup of actions with shortcut
+  keys for views with more actions than fit in the header; `showMessage`.
 
 Views not built on `TableView` (Tags, S3 objects, detail/policy pages) don't
 get sort/filter.
@@ -109,6 +113,19 @@ get sort/filter.
   Cancel; the terminate dialog lists which EBS volumes get deleted with the
   instance. AWS does the state checks (e.g. termination protection), errors
   are shown as is. Views don't poll: Ctrl+R shows transitional states moving.
+- IAM users (`--allow-write` only): `m` opens an action menu for the selected
+  user (`iam_user_actions.go`), built after `GetLoginProfile` so it offers
+  only what applies: enable console access / change password (form with
+  Generate, which shows the random password and shows it once more after
+  saving; "require reset at next sign-in" is on by default), require / stop
+  requiring a password reset, disable console access (deletes the login
+  profile; access keys keep working), delete. `D` deletes directly. Delete
+  works like the console: it lists the password, access keys, signing certs,
+  SSH keys, service-specific credentials, MFA devices (virtual ones are
+  deleted, others only deactivated), inline/attached policies and groups in
+  the confirmation and removes exactly those before `DeleteUser`, so
+  anything added in the meantime makes IAM refuse. Steps already done are not
+  undone if a later one fails.
 - EBS volumes live under EC2 (`EC2.Volumes`, `aws-tui ec2 volumes`; the view
   is still `ebs_volumes.go` to ease upstream merges), as in the AWS console.
 - S3 buckets in a region other than the selected one work: `repo.S3` caches
@@ -135,8 +152,8 @@ get sort/filter.
   calls `app.SetFocus(pages)` to fix that — keep it when touching `rebuild`.
 - The global key handler matches `KeyAction`s by `event.Name()`; while the
   filter input is open it passes every key through to it. Overlay pages
-  (`overlayPages` in `app.go`: picker, error, form, confirm) get all keys and
-  close on Escape; add new overlays there.
+  (`overlayPages` in `app.go`: picker, error, form, confirm, menu, message)
+  get all keys and close on Escape; add new overlays there.
 - Tests must never reach AWS: point SDK clients at an `httptest` server
   (see `newFakeRoute53Repo`) and never call `loadConfig`/`NewApplication`
   with the real environment.

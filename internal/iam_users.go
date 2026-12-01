@@ -40,7 +40,7 @@ func NewIAMUsers(repo *repo.IAM, groupName *string, app *Application) *TableView
 			}
 		},
 		func(v *TableView[model.IAMUser]) []KeyAction {
-			return []KeyAction{
+			actions := []KeyAction{
 				{
 					Key:         tcell.NewEventKey(tcell.KeyRune, 'a', tcell.ModNone),
 					Description: "Access Keys",
@@ -97,6 +97,21 @@ func NewIAMUsers(repo *repo.IAM, groupName *string, app *Application) *TableView
 					},
 				},
 			}
+			if !repo.AllowWrite() {
+				return actions
+			}
+			return append(actions,
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 'm', tcell.ModNone),
+					Description: "Manage User",
+					Action:      onSelected(app, v, repo, app.showUserMenu),
+				},
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 'D', tcell.ModNone),
+					Description: "Delete User",
+					Action:      onSelected(app, v, repo, app.deleteUser),
+				},
+			)
 		},
 	)
 }
