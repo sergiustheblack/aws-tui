@@ -11,7 +11,6 @@ import (
 	r53Types "github.com/aws/aws-sdk-go-v2/service/route53/types"
 	"github.com/bporter816/aws-tui/internal/model"
 	"github.com/bporter816/aws-tui/internal/repo"
-	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
 
@@ -150,37 +149,13 @@ func describeChanges(changes []r53Types.Change) string {
 	return strings.Join(lines, "\n")
 }
 
-// Button styles that show the focused button the same way in light and dark
-// terminals. tview's defaults depend on the palette, and with some themes the
-// unfocused button looks like the selected one.
-var (
-	buttonStyle          = tcell.StyleDefault
-	buttonActivatedStyle = tcell.StyleDefault.Reverse(true).Bold(true)
-)
-
 // confirmRecordChanges asks before applying changes to the zone. done is
 // called after they have been applied successfully.
 func (a *Application) confirmRecordChanges(r53 *repo.Route53, zoneId string, changes []r53Types.Change, done func()) {
-	modal := tview.NewModal().
-		SetText("Apply these changes?\n\n" + tview.Escape(describeChanges(changes)) + "\n\nTab/←/→ choose, Enter confirm, Esc cancel").
-		AddButtons([]string{"Cancel", "Apply"}).
-		SetButtonStyle(buttonStyle).
-		SetButtonActivatedStyle(buttonActivatedStyle).
-		SetDoneFunc(func(_ int, label string) {
-			a.pages.RemovePage("confirm")
-			a.app.SetFocus(a.pages)
-			if label != "Apply" {
-				return
-			}
-			if err := r53.ChangeRecords(a.ctx, zoneId, changes); err != nil {
-				a.ShowError(err)
-				return
-			}
-			done()
-		})
-	modal.SetBackgroundColor(tcell.ColorDefault)
-	a.pages.AddPage("confirm", modal, false, true)
-	a.app.SetFocus(modal)
+	a.confirm("Apply these changes?\n\n"+tview.Escape(describeChanges(changes)), []confirmAction{{
+		Label: "Apply",
+		Run:   func() error { return r53.ChangeRecords(a.ctx, zoneId, changes) },
+	}}, done)
 }
 
 // showRecordForm lets the user edit a record, or create one if old is nil.

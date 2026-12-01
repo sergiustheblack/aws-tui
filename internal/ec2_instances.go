@@ -32,7 +32,7 @@ func NewEC2Instances(repo *repo.EC2, app *Application) *TableView[model.EC2Insta
 			}
 		},
 		func(v *TableView[model.EC2Instance]) []KeyAction {
-			return []KeyAction{
+			actions := []KeyAction{
 				{
 					Key:         tcell.NewEventKey(tcell.KeyRune, 'T', tcell.ModNone),
 					Description: "Tags",
@@ -45,6 +45,31 @@ func NewEC2Instances(repo *repo.EC2, app *Application) *TableView[model.EC2Insta
 					},
 				},
 			}
+			if !repo.AllowWrite() {
+				return actions
+			}
+			return append(actions,
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 's', tcell.ModNone),
+					Description: "Start",
+					Action:      onSelected(app, v, repo, app.startInstance),
+				},
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 'x', tcell.ModNone),
+					Description: "Stop",
+					Action:      onSelected(app, v, repo, app.stopInstance),
+				},
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 'R', tcell.ModNone),
+					Description: "Reboot",
+					Action:      onSelected(app, v, repo, app.rebootInstance),
+				},
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 'D', tcell.ModNone),
+					Description: "Terminate",
+					Action:      onSelected(app, v, repo, app.terminateInstance),
+				},
+			)
 		},
 	)
 }

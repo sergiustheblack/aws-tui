@@ -14,7 +14,7 @@ func NewEBSVolumes(repo *repo.EC2, app *Application) *TableView[model.EC2Volume]
 	return NewTableView(
 		"EC2",
 		[]string{"Volumes"},
-		[]string{"NAME", "ID", "TYPE", "SIZE", "IOPS", "THROUGHPUT", "ATTACHMENTS", "ENCRYPTED"},
+		[]string{"NAME", "ID", "STATE", "TYPE", "SIZE", "IOPS", "THROUGHPUT", "ATTACHMENTS", "ENCRYPTED"},
 		func(ctx context.Context) ([]model.EC2Volume, error) {
 			return repo.ListVolumes(ctx, nil)
 		},
@@ -39,6 +39,7 @@ func NewEBSVolumes(repo *repo.EC2, app *Application) *TableView[model.EC2Volume]
 			return []string{
 				name,
 				utils.DerefString(v.VolumeId, ""),
+				utils.TitleCase(string(v.State)),
 				string(v.VolumeType),
 				size,
 				iops,
@@ -48,7 +49,7 @@ func NewEBSVolumes(repo *repo.EC2, app *Application) *TableView[model.EC2Volume]
 			}
 		},
 		func(v *TableView[model.EC2Volume]) []KeyAction {
-			return []KeyAction{
+			actions := []KeyAction{
 				{
 					Key:         tcell.NewEventKey(tcell.KeyRune, 'T', tcell.ModNone),
 					Description: "Tags",
@@ -61,6 +62,26 @@ func NewEBSVolumes(repo *repo.EC2, app *Application) *TableView[model.EC2Volume]
 					},
 				},
 			}
+			if !repo.AllowWrite() {
+				return actions
+			}
+			return append(actions,
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 'a', tcell.ModNone),
+					Description: "Attach",
+					Action:      onSelected(app, v, repo, app.showAttachVolumeForm),
+				},
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 'd', tcell.ModNone),
+					Description: "Detach",
+					Action:      onSelected(app, v, repo, app.detachVolume),
+				},
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 'D', tcell.ModNone),
+					Description: "Delete",
+					Action:      onSelected(app, v, repo, app.deleteVolume),
+				},
+			)
 		},
 	)
 }

@@ -10,13 +10,94 @@ import (
 )
 
 type EC2 struct {
-	ec2Client *ec2.Client
+	ec2Client  *ec2.Client
+	allowWrite bool
 }
 
-func NewEC2(ec2Client *ec2.Client) *EC2 {
+func NewEC2(ec2Client *ec2.Client, allowWrite bool) *EC2 {
 	return &EC2{
-		ec2Client: ec2Client,
+		ec2Client:  ec2Client,
+		allowWrite: allowWrite,
 	}
+}
+
+func (e EC2) AllowWrite() bool {
+	return e.allowWrite
+}
+
+func (e EC2) StartInstance(ctx context.Context, instanceId string) error {
+	if !e.allowWrite {
+		return ErrReadOnly
+	}
+	_, err := e.ec2Client.StartInstances(ctx, &ec2.StartInstancesInput{InstanceIds: []string{instanceId}})
+	return err
+}
+
+// StopInstance stops an instance. force skips the guest OS shutdown (data in
+// caches may be lost); hibernate saves memory to the root volume and only
+// works on instances configured for hibernation.
+func (e EC2) StopInstance(ctx context.Context, instanceId string, force, hibernate bool) error {
+	if !e.allowWrite {
+		return ErrReadOnly
+	}
+	_, err := e.ec2Client.StopInstances(ctx, &ec2.StopInstancesInput{
+		InstanceIds: []string{instanceId},
+		Force:       aws.Bool(force),
+		Hibernate:   aws.Bool(hibernate),
+	})
+	return err
+}
+
+func (e EC2) RebootInstance(ctx context.Context, instanceId string) error {
+	if !e.allowWrite {
+		return ErrReadOnly
+	}
+	_, err := e.ec2Client.RebootInstances(ctx, &ec2.RebootInstancesInput{InstanceIds: []string{instanceId}})
+	return err
+}
+
+// TerminateInstance terminates an instance for good. AWS refuses it if
+// termination protection is enabled.
+func (e EC2) TerminateInstance(ctx context.Context, instanceId string) error {
+	if !e.allowWrite {
+		return ErrReadOnly
+	}
+	_, err := e.ec2Client.TerminateInstances(ctx, &ec2.TerminateInstancesInput{InstanceIds: []string{instanceId}})
+	return err
+}
+
+func (e EC2) AttachVolume(ctx context.Context, volumeId, instanceId, device string) error {
+	if !e.allowWrite {
+		return ErrReadOnly
+	}
+	_, err := e.ec2Client.AttachVolume(ctx, &ec2.AttachVolumeInput{
+		VolumeId:   aws.String(volumeId),
+		InstanceId: aws.String(instanceId),
+		Device:     aws.String(device),
+	})
+	return err
+}
+
+// DetachVolume detaches a volume from an instance. force detaches it even if
+// the instance doesn't release it, which can corrupt the file system.
+func (e EC2) DetachVolume(ctx context.Context, volumeId, instanceId string, force bool) error {
+	if !e.allowWrite {
+		return ErrReadOnly
+	}
+	_, err := e.ec2Client.DetachVolume(ctx, &ec2.DetachVolumeInput{
+		VolumeId:   aws.String(volumeId),
+		InstanceId: aws.String(instanceId),
+		Force:      aws.Bool(force),
+	})
+	return err
+}
+
+func (e EC2) DeleteVolume(ctx context.Context, volumeId string) error {
+	if !e.allowWrite {
+		return ErrReadOnly
+	}
+	_, err := e.ec2Client.DeleteVolume(ctx, &ec2.DeleteVolumeInput{VolumeId: aws.String(volumeId)})
+	return err
 }
 
 func (e EC2) ListInstances(ctx context.Context) ([]model.EC2Instance, error) {

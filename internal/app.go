@@ -95,7 +95,7 @@ func buildRepos(cfg aws.Config, allowWrite bool) (Repos, *repo.STS) {
 		CloudFront:        repo.NewCloudFront(cfClient),
 		CloudWatch:        repo.NewCloudWatch(cwLogsClient),
 		DynamoDB:          repo.NewDynamoDB(ddbClient),
-		EC2:               repo.NewEC2(ec2Client),
+		EC2:               repo.NewEC2(ec2Client, allowWrite),
 		ECS:               repo.NewECS(ecsClient),
 		EKS:               repo.NewEKS(eksClient),
 		ELB:               repo.NewELB(elbClient, httpClient),

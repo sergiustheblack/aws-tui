@@ -1,21 +1,103 @@
 """Fake AWS endpoint for manually driving aws-tui without touching real AWS.
 
 Route 53 has one hosted zone (example.com, Z1) whose records are kept in
-memory, so they can be listed, created, edited and deleted. Every other
-request gets a DescribeInstancesResponse holding two instances, so EC2 >
-Instances shows data and other views get an error or an empty list.
+memory, so they can be listed, created, edited and deleted. EC2 has two
+instances and two volumes, also in memory, so they can be started, stopped,
+terminated, attached, detached and deleted. Every other request gets a
+DescribeInstancesResponse, so other views get an error or an empty list.
 Usage: python3 -I hack/fake_aws.py [port]   (default 18555)
 """
 import sys
 import re
 import http.server
+import urllib.parse
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
-BODY=b'''<?xml version="1.0" encoding="UTF-8"?>
-<DescribeInstancesResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>1</requestId><reservationSet><item><reservationId>r-1</reservationId><instancesSet>
-<item><instanceId>i-0aaa</instanceId><instanceType>t3.micro</instanceType><instanceState><code>16</code><name>running</name></instanceState><ipAddress>1.2.3.4</ipAddress><tagSet><item><key>Name</key><value>web-1</value></item></tagSet></item>
-<item><instanceId>i-0bbb</instanceId><instanceType>t3.large</instanceType><instanceState><code>80</code><name>stopped</name></instanceState><tagSet><item><key>Name</key><value>db-1</value></item></tagSet></item>
-</instancesSet></item></reservationSet></DescribeInstancesResponse>'''
+EC2NS='http://ec2.amazonaws.com/doc/2016-11-15/'
+# instance id -> state, kept in memory so start/stop/terminate can be tried
+INSTANCES={
+    'i-0aaa': {'name':'web-1','type':'t3.micro','state':'running','ip':'1.2.3.4','az':'us-east-1a','volumes':[('/dev/xvda','vol-0root',True)]},
+    'i-0bbb': {'name':'db-1','type':'t3.large','state':'stopped','ip':None,'az':'us-east-1a','volumes':[]},
+}
+# volume id -> {'name', 'az', 'size', 'state', 'attached': [(instance id, device)]}
+VOLUMES={
+    'vol-0root': {'name':'web-1-root','az':'us-east-1a','size':8,'state':'in-use','attached':[('i-0aaa','/dev/xvda')]},
+    'vol-0data': {'name':'data','az':'us-east-1a','size':100,'state':'available','attached':[]},
+}
+STATE_CODES={'pending':0,'running':16,'shutting-down':32,'terminated':48,'stopping':64,'stopped':80}
+
+def instances_xml():
+    items=''
+    for iid, i in INSTANCES.items():
+        items += '<item><instanceId>%s</instanceId><instanceType>%s</instanceType><instanceState><code>%d</code><name>%s</name></instanceState>' % (iid, i['type'], STATE_CODES[i['state']], i['state'])
+        items += '<placement><availabilityZone>%s</availabilityZone></placement>' % i['az']
+        if i['ip']:
+            items += '<ipAddress>%s</ipAddress>' % i['ip']
+        items += '<blockDeviceMapping>%s</blockDeviceMapping>' % ''.join('<item><deviceName>%s</deviceName><ebs><volumeId>%s</volumeId><deleteOnTermination>%s</deleteOnTermination></ebs></item>' % (d, v, str(dot).lower()) for d, v, dot in i['volumes'])
+        items += '<tagSet><item><key>Name</key><value>%s</value></item></tagSet></item>' % escape(i['name'])
+    return '<DescribeInstancesResponse xmlns="%s"><requestId>1</requestId><reservationSet><item><reservationId>r-1</reservationId><instancesSet>%s</instancesSet></item></reservationSet></DescribeInstancesResponse>' % (EC2NS, items)
+
+def volumes_xml():
+    items=''
+    for vid, v in VOLUMES.items():
+        att=''.join('<item><volumeId>%s</volumeId><instanceId>%s</instanceId><device>%s</device><status>attached</status></item>' % (vid, i, d) for i, d in v['attached'])
+        items += '<item><volumeId>%s</volumeId><size>%d</size><availabilityZone>%s</availabilityZone><status>%s</status><volumeType>gp3</volumeType><encrypted>false</encrypted><attachmentSet>%s</attachmentSet><tagSet><item><key>Name</key><value>%s</value></item></tagSet></item>' % (vid, v['size'], v['az'], v['state'], att, escape(v['name']))
+    return '<DescribeVolumesResponse xmlns="%s"><requestId>1</requestId><volumeSet>%s</volumeSet></DescribeVolumesResponse>' % (EC2NS, items)
+
+def ec2_error(code, msg):
+    return 400, '<Response><Errors><Error><Code>%s</Code><Message>%s</Message></Error></Errors><RequestID>1</RequestID></Response>' % (code, escape(msg))
+
+def ec2(params):
+    """Returns (status, body) for an EC2 request. State changes take effect at
+    once (no pending/stopping), so a refresh shows the result."""
+    action = params.get('Action', [''])[0]
+    get = lambda k: params.get(k, [None])[0]
+    if action in ('StartInstances','StopInstances','RebootInstances','TerminateInstances'):
+        iid = get('InstanceId.1')
+        if iid not in INSTANCES:
+            return ec2_error('InvalidInstanceID.NotFound', 'The instance ID %r does not exist' % iid)
+        i = INSTANCES[iid]
+        if i['state'] == 'terminated':
+            return ec2_error('IncorrectInstanceState', 'The instance %r is terminated' % iid)
+        if action == 'StartInstances': i['state'] = 'running'
+        elif action == 'StopInstances': i['state'] = 'stopped'
+        elif action == 'TerminateInstances':
+            i['state'] = 'terminated'
+            for d, vid, dot in i['volumes']:
+                v = VOLUMES.get(vid)
+                if v is None: continue
+                v['attached'] = [a for a in v['attached'] if a[0] != iid]
+                if dot: del VOLUMES[vid]
+                elif not v['attached']: v['state'] = 'available'
+            i['volumes'] = []
+    elif action in ('AttachVolume','DetachVolume','DeleteVolume'):
+        vid = get('VolumeId')
+        if vid not in VOLUMES:
+            return ec2_error('InvalidVolume.NotFound', 'The volume %r does not exist' % vid)
+        v = VOLUMES[vid]
+        if action == 'DeleteVolume':
+            if v['attached']:
+                return ec2_error('VolumeInUse', 'Volume %s is currently attached' % vid)
+            del VOLUMES[vid]
+        elif action == 'AttachVolume':
+            iid, dev = get('InstanceId'), get('Device')
+            if v['attached']:
+                return ec2_error('VolumeInUse', 'Volume %s is already attached' % vid)
+            if iid not in INSTANCES or INSTANCES[iid]['az'] != v['az']:
+                return ec2_error('InvalidVolume.ZoneMismatch', 'Volume and instance are not in the same zone')
+            v['attached'] = [(iid, dev)]; v['state'] = 'in-use'
+            INSTANCES[iid]['volumes'].append((dev, vid, False))
+        else:
+            iid = get('InstanceId')
+            v['attached'] = [a for a in v['attached'] if a[0] != iid]
+            if not v['attached']: v['state'] = 'available'
+            if iid in INSTANCES:
+                INSTANCES[iid]['volumes'] = [m for m in INSTANCES[iid]['volumes'] if m[1] != vid]
+    elif action == 'DescribeVolumes':
+        return 200, volumes_xml()
+    else:
+        return 200, instances_xml()
+    return 200, '<%sResponse xmlns="%s"><requestId>1</requestId><return>true</return></%sResponse>' % (action, EC2NS, action)
 
 NS='https://route53.amazonaws.com/doc/2013-04-01/'
 # (name, type, set identifier) -> {'ttl': int, 'values': [str]}
@@ -77,7 +159,7 @@ def route53(method, path, body):
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get('Content-Length',0)))
-        status, out = route53(self.command, self.path.split('?')[0].rstrip('/'), body) or (200, BODY)
+        status, out = route53(self.command, self.path.split('?')[0].rstrip('/'), body) or ec2(urllib.parse.parse_qs(body.decode()))
         if isinstance(out, str): out = out.encode()
         self.send_response(status); self.send_header('Content-Type','text/xml'); self.send_header('Content-Length',str(len(out))); self.end_headers(); self.wfile.write(out)
     do_GET=do_POST
