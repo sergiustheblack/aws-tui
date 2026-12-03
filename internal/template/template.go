@@ -3,6 +3,7 @@ package template
 import (
 	"bytes"
 	"crypto/x509"
+	"embed"
 	"github.com/bporter816/aws-tui/internal/utils"
 	"math/big"
 	"strings"
@@ -32,8 +33,13 @@ const (
 	X509Certificate = "x509_certificate.tmpl"
 )
 
+// Templates are embedded so the binary works from any working directory.
+//
+//go:embed *.tmpl
+var templateFS embed.FS
+
 func Init() {
-	tmpl = template.Must(template.New("root").Funcs(funcMap).ParseGlob("internal/template/*.tmpl"))
+	tmpl = template.Must(template.New("root").Funcs(funcMap).ParseFS(templateFS, "*.tmpl"))
 }
 
 func Render(templateName string, data any) (string, error) {
