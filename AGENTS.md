@@ -42,7 +42,8 @@ docker run --rm -v "$PWD":/app -w /app -e GOOS=darwin -e GOARCH=arm64 golang:lat
 `hack/tui.sh` (needs tmux and python3) runs `./aws-tui` in a detached tmux
 session against `hack/fake_aws.py` (a local endpoint: Route 53 has zone
 `example.com` with records kept in memory, so edits can be tried; EC2 has two
-instances and two volumes, also in memory, whose state changes at once; IAM
+instances, two volumes and key pair `deploy`, also in memory, whose state
+changes at once; IAM
 has users `alice`, with console access, keys, MFA, policies and a group, and
 `bob`, with nothing) with fake credentials, so no real AWS account is touched:
 
@@ -56,6 +57,8 @@ hack/tui.sh stop
 ```
 
 Unit tests can't catch focus/key routing bugs reliably; check those here.
+Send `Escape` in its own `keys` call: followed at once by an arrow key, tcell
+reads the pair as Alt+arrow.
 `internal/app_test.go` also runs the app on a `tcell.SimulationScreen`.
 
 ## Layout
@@ -113,6 +116,13 @@ get sort/filter.
   Cancel; the terminate dialog lists which EBS volumes get deleted with the
   instance. AWS does the state checks (e.g. termination protection), errors
   are shown as is. Views don't poll: Ctrl+R shows transitional states moving.
+- EC2 key pairs (`--allow-write` only): `n` create (name, RSA/ED25519,
+  .pem/.ppk; `ec2_key_pair_actions.go`). AWS returns the private key only
+  once, so it is saved to a file (default `~/.ssh/<name>.<format>`, follows
+  the name until edited) that is created with mode 0600 *before* the API call
+  and never overwritten; it is removed if the call fails. If writing still
+  fails, the key is shown in a dialog. `i` import takes a public key or a path
+  to one; `D` deletes.
 - IAM users (`--allow-write` only): `m` opens an action menu for the selected
   user (`iam_user_actions.go`), built after `GetLoginProfile` so it offers
   only what applies: enable console access / change password (form with

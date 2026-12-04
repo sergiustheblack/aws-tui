@@ -11,6 +11,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	ec2Types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 )
 
 // newTestEC2 returns an EC2 repo talking to a local server that records the
@@ -59,6 +60,14 @@ var ec2WriteCalls = []struct {
 		map[string]string{"Action": "DetachVolume", "VolumeId": "vol-1", "InstanceId": "i-1", "Force": "true"}},
 	{"delete", func(e *EC2) error { return e.DeleteVolume(context.Background(), "vol-1") },
 		map[string]string{"Action": "DeleteVolume", "VolumeId": "vol-1"}},
+	{"create key pair", func(e *EC2) error {
+		_, err := e.CreateKeyPair(context.Background(), "k", ec2Types.KeyTypeEd25519, ec2Types.KeyFormatPem)
+		return err
+	}, map[string]string{"Action": "CreateKeyPair", "KeyName": "k", "KeyType": "ed25519", "KeyFormat": "pem"}},
+	{"import key pair", func(e *EC2) error { return e.ImportKeyPair(context.Background(), "k", []byte("ssh-ed25519 AAAA")) },
+		map[string]string{"Action": "ImportKeyPair", "KeyName": "k", "PublicKeyMaterial": "c3NoLWVkMjU1MTkgQUFBQQ=="}},
+	{"delete key pair", func(e *EC2) error { return e.DeleteKeyPair(context.Background(), "key-1") },
+		map[string]string{"Action": "DeleteKeyPair", "KeyPairId": "key-1"}},
 }
 
 func TestEC2WriteReadOnly(t *testing.T) {

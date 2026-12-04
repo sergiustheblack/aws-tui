@@ -2,10 +2,11 @@
 
 Route 53 has one hosted zone (example.com, Z1) whose records are kept in
 memory, so they can be listed, created, edited and deleted. EC2 has two
-instances and two volumes, also in memory, so they can be started, stopped,
-terminated, attached, detached and deleted. IAM has users alice (console
-access, an access key, an MFA device, policies and a group) and bob (nothing),
-whose console password can be set and who can be deleted. Every other request
+instances, two volumes and a key pair, also in memory, so instances can be
+started, stopped and terminated, volumes attached, detached and deleted, and
+key pairs created, imported and deleted. IAM has users alice (console access,
+an access key, an MFA device, policies and a group) and bob (nothing), whose
+console password can be set and who can be deleted. Every other request
 gets a DescribeInstancesResponse, so other views get an error or an empty list.
 Usage: python3 -I hack/fake_aws.py [port]   (default 18555)
 """
@@ -26,6 +27,11 @@ VOLUMES={
     'vol-0root': {'name':'web-1-root','az':'us-east-1a','size':8,'state':'in-use','attached':[('i-0aaa','/dev/xvda')]},
     'vol-0data': {'name':'data','az':'us-east-1a','size':100,'state':'available','attached':[]},
 }
+# key pair id -> {'name', 'type'}
+KEYPAIRS={
+    'key-0aaa': {'name':'deploy','type':'ed25519'},
+}
+FAKE_PRIVATE_KEY='-----BEGIN OPENSSH PRIVATE KEY-----\nfake\n-----END OPENSSH PRIVATE KEY-----\n'
 STATE_CODES={'pending':0,'running':16,'shutting-down':32,'terminated':48,'stopping':64,'stopped':80}
 
 def instances_xml():
@@ -45,6 +51,10 @@ def volumes_xml():
         att=''.join('<item><volumeId>%s</volumeId><instanceId>%s</instanceId><device>%s</device><status>attached</status></item>' % (vid, i, d) for i, d in v['attached'])
         items += '<item><volumeId>%s</volumeId><size>%d</size><availabilityZone>%s</availabilityZone><status>%s</status><volumeType>gp3</volumeType><encrypted>false</encrypted><attachmentSet>%s</attachmentSet><tagSet><item><key>Name</key><value>%s</value></item></tagSet></item>' % (vid, v['size'], v['az'], v['state'], att, escape(v['name']))
     return '<DescribeVolumesResponse xmlns="%s"><requestId>1</requestId><volumeSet>%s</volumeSet></DescribeVolumesResponse>' % (EC2NS, items)
+
+def keypairs_xml():
+    items=''.join('<item><keyPairId>%s</keyPairId><keyName>%s</keyName><keyType>%s</keyType><keyFingerprint>fake:%s</keyFingerprint><publicKey>ssh-%s AAAAfake %s</publicKey></item>' % (kid, escape(k['name']), k['type'], kid, k['type'], escape(k['name'])) for kid, k in KEYPAIRS.items())
+    return '<DescribeKeyPairsResponse xmlns="%s"><requestId>1</requestId><keySet>%s</keySet></DescribeKeyPairsResponse>' % (EC2NS, items)
 
 def ec2_error(code, msg):
     return 400, '<Response><Errors><Error><Code>%s</Code><Message>%s</Message></Error></Errors><RequestID>1</RequestID></Response>' % (code, escape(msg))
@@ -95,6 +105,18 @@ def ec2(params):
             if not v['attached']: v['state'] = 'available'
             if iid in INSTANCES:
                 INSTANCES[iid]['volumes'] = [m for m in INSTANCES[iid]['volumes'] if m[1] != vid]
+    elif action == 'DescribeKeyPairs':
+        return 200, keypairs_xml()
+    elif action in ('CreateKeyPair','ImportKeyPair'):
+        name = get('KeyName')
+        if any(k['name'] == name for k in KEYPAIRS.values()):
+            return ec2_error('InvalidKeyPair.Duplicate', 'The keypair already exists')
+        kid = 'key-%04d' % len(KEYPAIRS)
+        KEYPAIRS[kid] = {'name':name,'type':get('KeyType') or 'rsa'}
+        if action == 'CreateKeyPair':
+            return 200, '<CreateKeyPairResponse xmlns="%s"><requestId>1</requestId><keyName>%s</keyName><keyPairId>%s</keyPairId><keyMaterial>%s</keyMaterial></CreateKeyPairResponse>' % (EC2NS, escape(name), kid, FAKE_PRIVATE_KEY)
+    elif action == 'DeleteKeyPair':
+        KEYPAIRS.pop(get('KeyPairId'), None)
     elif action == 'DescribeVolumes':
         return 200, volumes_xml()
     else:

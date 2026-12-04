@@ -27,7 +27,7 @@ func NewEC2KeyPairs(repo *repo.EC2, app *Application) *TableView[model.EC2KeyPai
 			}
 		},
 		func(v *TableView[model.EC2KeyPair]) []KeyAction {
-			return []KeyAction{
+			actions := []KeyAction{
 				{
 					Key:         tcell.NewEventKey(tcell.KeyRune, 'p', tcell.ModNone),
 					Description: "Public Key",
@@ -51,6 +51,31 @@ func NewEC2KeyPairs(repo *repo.EC2, app *Application) *TableView[model.EC2KeyPai
 					},
 				},
 			}
+			if !repo.AllowWrite() {
+				return actions
+			}
+			refresh := func() {
+				if err := v.Render(app.ctx); err != nil {
+					app.ShowError(err)
+				}
+			}
+			return append(actions,
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 'n', tcell.ModNone),
+					Description: "Create",
+					Action:      func() { app.showCreateKeyPairForm(repo, refresh) },
+				},
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 'i', tcell.ModNone),
+					Description: "Import",
+					Action:      func() { app.showImportKeyPairForm(repo, refresh) },
+				},
+				KeyAction{
+					Key:         tcell.NewEventKey(tcell.KeyRune, 'D', tcell.ModNone),
+					Description: "Delete",
+					Action:      onSelected(app, v, repo, app.deleteKeyPair),
+				},
+			)
 		},
 	)
 }

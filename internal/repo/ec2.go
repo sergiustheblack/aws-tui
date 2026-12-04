@@ -100,6 +100,46 @@ func (e EC2) DeleteVolume(ctx context.Context, volumeId string) error {
 	return err
 }
 
+// CreateKeyPair creates a key pair and returns its private key. AWS keeps
+// only the public key, so the private key can't be retrieved again.
+func (e EC2) CreateKeyPair(ctx context.Context, name string, keyType ec2Types.KeyType, format ec2Types.KeyFormat) (string, error) {
+	if !e.allowWrite {
+		return "", ErrReadOnly
+	}
+	out, err := e.ec2Client.CreateKeyPair(ctx, &ec2.CreateKeyPairInput{
+		KeyName:   aws.String(name),
+		KeyType:   keyType,
+		KeyFormat: format,
+	})
+	if err != nil {
+		return "", err
+	}
+	return aws.ToString(out.KeyMaterial), nil
+}
+
+// ImportKeyPair adds a key pair from a public key (OpenSSH, base64 DER or
+// RFC 4716 format).
+func (e EC2) ImportKeyPair(ctx context.Context, name string, publicKey []byte) error {
+	if !e.allowWrite {
+		return ErrReadOnly
+	}
+	_, err := e.ec2Client.ImportKeyPair(ctx, &ec2.ImportKeyPairInput{
+		KeyName:           aws.String(name),
+		PublicKeyMaterial: publicKey,
+	})
+	return err
+}
+
+// DeleteKeyPair deletes a key pair. Instances launched with it keep the
+// public key in their authorized keys.
+func (e EC2) DeleteKeyPair(ctx context.Context, keyPairId string) error {
+	if !e.allowWrite {
+		return ErrReadOnly
+	}
+	_, err := e.ec2Client.DeleteKeyPair(ctx, &ec2.DeleteKeyPairInput{KeyPairId: aws.String(keyPairId)})
+	return err
+}
+
 func (e EC2) ListInstances(ctx context.Context) ([]model.EC2Instance, error) {
 	pg := ec2.NewDescribeInstancesPaginator(
 		e.ec2Client,

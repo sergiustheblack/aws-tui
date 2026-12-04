@@ -15,12 +15,12 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
-// fakeEC2 is a local EC2 endpoint serving instances and volumes from the
+// fakeEC2 is a local EC2 endpoint serving instances, volumes and key pairs from the
 // given XML and recording the other requests it gets. It never reaches AWS.
 type fakeEC2 struct {
-	instances, volumes string
-	mu                 stdsync.Mutex
-	calls              []url.Values
+	instances, volumes, keyPairs string
+	mu                           stdsync.Mutex
+	calls                        []url.Values
 }
 
 func (f *fakeEC2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -32,6 +32,13 @@ func (f *fakeEC2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `<DescribeInstancesResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><reservationSet><item><instancesSet>`+f.instances+`</instancesSet></item></reservationSet></DescribeInstancesResponse>`)
 	case "DescribeVolumes":
 		io.WriteString(w, `<DescribeVolumesResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><volumeSet>`+f.volumes+`</volumeSet></DescribeVolumesResponse>`)
+	case "DescribeKeyPairs":
+		io.WriteString(w, `<DescribeKeyPairsResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><keySet>`+f.keyPairs+`</keySet></DescribeKeyPairsResponse>`)
+	case "CreateKeyPair":
+		f.mu.Lock()
+		f.calls = append(f.calls, params)
+		f.mu.Unlock()
+		io.WriteString(w, `<CreateKeyPairResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><keyName>`+params.Get("KeyName")+`</keyName><keyPairId>key-new</keyPairId><keyMaterial>`+testPrivateKey+`</keyMaterial></CreateKeyPairResponse>`)
 	default:
 		f.mu.Lock()
 		f.calls = append(f.calls, params)
